@@ -1,0 +1,45 @@
+# ROADMAP.md — 開発計画と優先順位
+
+最終更新: 2026-12-02（初回調査）
+優先度: P0 = データ損失・誤った成功報告 / P1 = 開発の再現性・検証能力 / P2 = 改善 / P3 = 将来構想
+
+## 既知の問題（調査で発見・再現確認済み）
+
+| ID | P | 内容 | 証拠 | 承認 |
+|---|---|---|---|---|
+| R-01 | **P0** | **GeoPackage 出力が未完結のまま CLI が終了する**。20回中19回 `-wal` が残り、7回は本体 `.gpkg` が 4KB（テーブル無し）。`.gpkg` だけコピーするとデータ消失。原因: `nusamai-gpkg/src/handler.rs:34` で WAL モードにしつつ、終了時に接続プールを `close()` していない（レース） | `verify.sh` の `content-gpkg-standalone` | 要（出力が変わる） |
+| R-02 | **P0** | **CLI が致命的エラーでも終了コード 0 を返す**。壊れた GML、glTF/OBJ で EPSG 未指定などで「失敗したのに成功扱い」。バッチ処理・CI から失敗を検知できない。原因: `nusamai/src/main.rs:402-411` がエラーをログ出力のみ。GUI 側（`app/src-tauri/src/main.rs:567-581`）は正しく扱っている | `e2e-err-truncated-gml-exitcode`, `e2e-err-gltf-no-epsg-exitcode` | 要（CLI挙動が変わる） |
+| R-03 | P1 | `app/package-lock.json` と `package.json` が不整合で `npm ci` が失敗（`picomatch@4.0.7` 欠落）。npm のバージョン差の可能性あり、要調査 | `npm ci` の EUSAGE | 不要（調査） |
+| R-04 | P1 | Rust ツールチェーン未固定（`rust-toolchain.toml` なし、CI は `stable`）。新しい rustfmt/clippy で7ファイル整形差分・clippy警告4件 | `rust-fmt`, `rust-clippy` | 要（CI変更） |
+| R-05 | P2 | `svelte-check` 型エラー2件（`app/src/lib/fetchCityGMLMetadata.ts:43-44`、catch の `e` が unknown） | `front-svelte-check` | 不要（挙動不変の修正） |
+| R-06 | P2 | CLI と GUI でパイプライン組み立て処理が重複（`nusamai/src/main.rs` 412行 / `app/src-tauri/src/main.rs` 1394行）。R-02 のように片方だけ正しい状態が生まれる構造 | コード比較 | 要（設計変更） |
+| R-07 | P2 | glTF/OBJ は平面直角座標系（EPSG:6669-6687等）必須だが、CLI のデフォルト EPSG は 4979 のため、指定なしでは必ず失敗する。デフォルトの自動選択 or `--help` での明示が望ましい | `e2e-err-gltf-no-epsg-exitcode` のログ | 要（UX変更） |
+| R-08 | P1 | GUI（Tauri）の自動テストがない。現状 vitest 20件（メッシュコード等の純粋関数のみ） | — | 不要（テスト追加） |
+| R-09 | P2 | ソース内 `unwrap()` 約360箇所、TODO/FIXME 約130箇所。CLI `--schema` 書き込みも `unwrap()`（`main.rs:371`） | grep | 不要（調査） |
+
+## 実装計画（推奨順）
+
+### フェーズ1: 検証ループの確立 ✅（今回完了）
+- [x] `scripts/verify.sh`（Rust/フロント/E2E 全12形式・中身検証・異常系・既知不具合のベースライン管理）
+- [x] AIチーム定義（`.claude/agents/`）と記録ファイル群
+- [ ] `verify.sh --quick` を GitHub Actions に追加（承認要: CI 変更）
+
+### フェーズ2: P0 修正（承認後、1件ずつ「テスト先行」で）
+- [ ] R-02 CLI 終了コード修正（`main` が pipeline の Fatal/panic/cancel を `ExitCode::FAILURE` に反映）
+- [ ] R-01 GeoPackage: sink 終了時に `pool.close().await`（+ 必要なら `PRAGMA wal_checkpoint(TRUNCATE)` / `journal_mode=DELETE` へ戻す）。GUI 経由でも同じ問題が起きるか確認
+
+### フェーズ3: 再現性と開発基盤
+- [ ] R-03 lockfile 再生成（npm バージョンを `engines`/`.nvmrc` で固定）
+- [ ] R-04 `rust-toolchain.toml` 導入 + `cargo fmt`/clippy 修正（上流と揃える）
+- [ ] R-05 型エラー修正
+- [ ] R-08 GUI テスト: Vite dev サーバ + Tauri API モックで Playwright（スクリーンショット証拠）
+
+### フェーズ4: 10倍改善（ADR を書いてから着手）
+- [ ] R-06 CLI/GUI の共通「変換ジョブ API」抽出 → 3つ目の入口（Web/WASM・HTTP API）を安く作れる土台
+- [ ] 回帰ゴールデンテスト: 全 `tests/data` × 全形式の出力ハッシュ/統計（地物数・bbox）をスナップショット化
+- [ ] 性能ベンチマーク（大規模データ: 東京23区相当）を定点観測し、劣化を自動検知
+
+### フェーズ5: 100倍の構想（調査段階・承認前提）
+- ブラウザ完結版（Rust → WASM）: インストール不要で変換。誰でも使える範囲を桁違いに広げる
+- 「変換 as a Service」: 自治体の PLATEAU 更新を検知 → 自動変換 → タイル配信までのパイプライン
+- 自律メンテナンス: 上流リリース・PLATEAU 仕様（i-UR）更新を Researcher が定期監視し、差分対応の PR 案を自動作成
