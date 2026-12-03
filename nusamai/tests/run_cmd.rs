@@ -17,7 +17,7 @@ fn test_run_cmd() {
     assert.success();
 }
 
-/// 変換中に致命的エラーが起きたら、終了コードで失敗を伝えること (ROADMAP R-02)
+/// A fatal error during conversion must be reported with a non-zero exit code.
 #[test]
 fn test_run_cmd_fails_on_broken_gml() {
     let dir = tempfile::tempdir().unwrap();
@@ -26,35 +26,48 @@ fn test_run_cmd_fails_on_broken_gml() {
     )
     .unwrap();
     let broken = dir.path().join("broken.gml");
-    std::fs::write(&broken, &src[..3000]).unwrap(); // 途中で切れた XML
+    std::fs::write(&broken, &src[..3000]).unwrap(); // truncated XML
 
     let mut cmd = cargo_bin_cmd!("nusamai");
-    cmd.arg(&broken)
+    let assert = cmd
+        .arg(&broken)
         .arg("--sink")
         .arg("geojson")
         .arg("--output")
         .arg(dir.path().join("out"))
         .assert()
         .failure();
+    let stderr = String::from_utf8_lossy(&assert.get_output().stderr).into_owned();
+    assert!(
+        stderr.contains("Fatal error"),
+        "unexpected stderr: {stderr}"
+    );
 }
 
-/// sink の初期化エラー (glTF は平面直角座標系が必須) でも失敗を伝えること (ROADMAP R-02)
+/// A sink error must be reported with a non-zero exit code
+/// (the glTF sink requires a Japan Plane Rectangular CRS, so the default EPSG:4979 fails).
 #[test]
 fn test_run_cmd_fails_on_sink_error() {
     let dir = tempfile::tempdir().unwrap();
     let mut cmd = cargo_bin_cmd!("nusamai");
-    cmd.arg("../nusamai-plateau/tests/data/yokosuka-shi/udx/bldg/52397519_bldg_6697_op.gml")
+    let assert = cmd
+        .arg("../nusamai-plateau/tests/data/yokosuka-shi/udx/bldg/52397519_bldg_6697_op.gml")
         .arg("--sink")
         .arg("gltf")
         .arg("--output")
         .arg(dir.path().join("out"))
         .assert()
         .failure();
+    let stderr = String::from_utf8_lossy(&assert.get_output().stderr).into_owned();
+    assert!(
+        stderr.contains("Fatal error"),
+        "unexpected stderr: {stderr}"
+    );
 }
 
-/// GeoPackage は CLI 終了時点で単体ファイルとして完結していること (ROADMAP R-01)。
-/// -wal / -shm が残ると、.gpkg だけをコピーした利用者はデータを失う。
-/// タイミング依存の不具合 (修正前は20回中19回発生) のため複数回実行して判定する。
+/// The GeoPackage must be self-contained when the CLI exits.
+/// If -wal/-shm files are left behind, users who copy only the .gpkg lose data.
+/// The issue was timing-dependent (19 of 20 runs before the fix), so run it several times.
 #[test]
 fn test_run_cmd_gpkg_is_self_contained() {
     for i in 0..5 {
