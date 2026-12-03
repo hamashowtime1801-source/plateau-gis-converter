@@ -163,10 +163,11 @@ expect_fail e2e-err-bad-sink      "$IN" --sink nosuch --output "$OUT/x"
 head -c 3000 "$IN" > "$OUT/truncated.gml"
 expect_fail e2e-err-truncated-gml-exitcode "$OUT/truncated.gml" --sink geojson --output "$OUT/t"
 expect_fail e2e-err-gltf-no-epsg-exitcode  "$IN" --sink gltf --output "$OUT/g"
-: > "$OUT/empty.gml"   # 0バイト: 無限ループする既知不具合 (ROADMAP R-10)。timeout で打ち切る
+: > "$OUT/empty.gml"   # 0バイト: かつて無限ループした (R-10, 修正済み)。再発を timeout で検出する
+# timeout の終了コードは環境により 124 または 137 (CI では 124)。どちらもハング扱い
 timeout -s KILL 10 "$BIN" "$OUT/empty.gml" --sink geojson --output "$OUT/e" > "$REPORT/e2e-err-empty-file-hang.log" 2>&1
 rc=$?
-if [[ $rc -eq 137 ]]; then record e2e-err-empty-file-hang FAIL "hung (killed after 10s)"
+if [[ $rc -eq 124 || $rc -eq 137 ]]; then record e2e-err-empty-file-hang FAIL "hung (timeout, exit=$rc)"
 elif [[ $rc -ne 0 ]]; then record e2e-err-empty-file-hang PASS "exit=$rc"
 else record e2e-err-empty-file-hang FAIL "exit=0 on error"; fi
 
