@@ -1,0 +1,46 @@
+name: Verify E2E (CLI)
+
+# 実データ (PLATEAU CityGML) を全形式に変換し、出力の中身・異常系の終了コードまで検証する。
+# 詳細は QUALITY.md / scripts/verify.sh を参照。
+
+on:
+  push:
+    branches:
+      - main
+      - "claude/**"
+  pull_request:
+    paths:
+      - ".github/**"
+      - "nusamai/**"
+      - "nusamai-*/**"
+      - "scripts/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+
+env:
+  CARGO_TERM_COLOR: always
+
+permissions:
+  contents: read
+
+jobs:
+  verify-e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - name: Rustup
+        run: rustup toolchain install stable --profile minimal
+      - name: Rust Cache
+        uses: Swatinem/rust-cache@v2
+      - name: Run E2E verification
+        run: scripts/verify.sh --quick
+      - name: Upload verification report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: verify-report
+          path: |
+            verify-report/summary.txt
+            verify-report/*.log
+          retention-days: 14
