@@ -51,3 +51,33 @@ fn test_run_cmd_fails_on_sink_error() {
         .assert()
         .failure();
 }
+
+/// GeoPackage は CLI 終了時点で単体ファイルとして完結していること (ROADMAP R-01)。
+/// -wal / -shm が残ると、.gpkg だけをコピーした利用者はデータを失う。
+/// タイミング依存の不具合 (修正前は20回中19回発生) のため複数回実行して判定する。
+#[test]
+fn test_run_cmd_gpkg_is_self_contained() {
+    for i in 0..5 {
+        let dir = tempfile::tempdir().unwrap();
+        let out = dir.path().join("out.gpkg");
+        let mut cmd = cargo_bin_cmd!("nusamai");
+        cmd.arg("../nusamai-plateau/tests/data/yokosuka-shi/udx/bldg/52397519_bldg_6697_op.gml")
+            .arg("--sink")
+            .arg("gpkg")
+            .arg("--output")
+            .arg(&out)
+            .assert()
+            .success();
+
+        for suffix in ["-wal", "-shm"] {
+            let leftover = dir.path().join(format!("out.gpkg{suffix}"));
+            assert!(
+                !leftover.exists(),
+                "run {i}: {} was left behind; data may not be in out.gpkg",
+                leftover.display()
+            );
+        }
+        let size = std::fs::metadata(&out).unwrap().len();
+        assert!(size > 100_000, "run {i}: out.gpkg is only {size} bytes");
+    }
+}

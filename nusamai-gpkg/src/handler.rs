@@ -32,7 +32,13 @@ impl GpkgHandler {
             .create_if_missing(true)
             .synchronous(SqliteSynchronous::Normal)
             .journal_mode(SqliteJournalMode::Wal);
-        let pool = SqlitePoolOptions::new().connect_with(conn_opts).await?;
+        // All operations are sequential, so a single connection is enough.
+        // With multiple connections, closing the pool may leave the -wal/-shm files
+        // behind because the last connection to close is not guaranteed to checkpoint.
+        let pool = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect_with(conn_opts)
+            .await?;
 
         // Initialize the database with minimum GeoPackage schema
         let create_query = include_str!("sql/init.sql");
@@ -175,6 +181,16 @@ impl GpkgHandler {
 
     pub async fn begin(&mut self) -> Result<GpkgTransaction<'_>, GpkgError> {
         Ok(GpkgTransaction::new(self.pool.begin().await?))
+    }
+
+    /// Close all connections and wait for them to finish.
+    ///
+    /// In WAL mode, SQLite checkpoints the WAL into the main database file and
+    /// removes the `-wal`/`-shm` files when the last connection closes. Without
+    /// an explicit close, the process may exit before that happens, leaving the
+    /// data only in the `-wal` file.
+    pub async fn close(self) {
+        self.pool.close().await;
     }
 }
 
