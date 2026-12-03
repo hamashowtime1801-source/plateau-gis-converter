@@ -333,7 +333,7 @@ fn main() -> ExitCode {
         source
     };
 
-    run(
+    let succeeded = run(
         &args,
         source,
         requirements,
@@ -342,7 +342,11 @@ fn main() -> ExitCode {
         &mut canceller,
     );
 
-    ExitCode::SUCCESS
+    if succeeded {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    }
 }
 
 fn run(
@@ -352,7 +356,7 @@ fn run(
     mapping_rules: Option<MappingRules>,
     sink: Box<dyn DataSink>,
     canceller: &mut Arc<Mutex<Canceller>>,
-) {
+) -> bool {
     let total_time = std::time::Instant::now();
 
     // Prepare the transformer for the pipeline and transform the schema
@@ -382,31 +386,42 @@ fn run(
         nusamai::pipeline::run(source, transformer, sink, schema.into());
     *canceller.lock().unwrap() = inner_canceller;
 
-    std::thread::scope(|scope| {
-        // log watcher
-        scope.spawn(move || {
-            for msg in watcher {
-                let msg_source = format!("{:?}", msg.source_component);
-                match msg.error {
-                    Some(error) => {
-                        log::log!(msg.level, "[{msg_source}]: {}: {error:?}", msg.message);
-                    }
-                    None => {
-                        log::log!(msg.level, "[{msg_source}]: {}", msg.message);
+    // log watcher: returns true if any error was reported by the pipeline
+    let had_error = std::thread::scope(|scope| {
+        scope
+            .spawn(move || {
+                let mut had_error = false;
+                for msg in watcher {
+                    let msg_source = format!("{:?}", msg.source_component);
+                    match msg.error {
+                        Some(error) => {
+                            had_error = true;
+                            log::log!(msg.level, "[{msg_source}]: {}: {error:?}", msg.message);
+                        }
+                        None => {
+                            log::log!(msg.level, "[{msg_source}]: {}", msg.message);
+                        }
                     }
                 }
-            }
-        });
+                had_error
+            })
+            .join()
+            .unwrap_or(true)
     });
+
+    let mut succeeded = !had_error;
 
     // wait for the pipeline to finish
     if let Err(msg) = handle.join() {
         log::error!("Pipeline thread panicked: {msg:?}");
+        succeeded = false;
     }
 
     if canceller.lock().unwrap().is_canceled() {
         log::info!("Pipeline canceled");
+        succeeded = false;
     }
 
     log::info!("Total processing time: {:?}", total_time.elapsed());
+    succeeded
 }
