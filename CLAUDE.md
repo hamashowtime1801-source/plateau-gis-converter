@@ -66,6 +66,10 @@
 - 初回フルビルド+テストは約8.5分（4コア）。2回目以降はキャッシュで1分程度
 - フロントエンド: `npm ci` は lockfile 不整合で失敗する（ROADMAP参照）。`npm install` 後に
   `git checkout app/package-lock.json` で lock を戻すこと
+- **不具合修正の前に上流を確認する**（LESSONS L-009）: `git fetch upstream main` → `git log ..upstream/main -- <file>` と
+  `git show upstream/main:<file>` で、既に直っていないか確認。上流リモート: `https://github.com/MIERUNE/plateau-gis-converter`
+- 上流への PR はこのセッションからは作成できない（同名リポジトリを同時に接続できない制約）。
+  上流ベースのブランチをフォークに push し、ユーザーが GitHub 上で PR を作成する
 - シェルで終了コードを確認するとき、`cmd | tail` の `$?` は `tail` のもの。`cmd > log; echo $?` を使う（LESSONS L-001）
 
 ## 6. 記録ファイル（自己改善システム）
