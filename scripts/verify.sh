@@ -28,7 +28,7 @@ MODE="${1:-full}"
 PASS=0; FAIL=0; KNOWN=0
 
 # 既知の不具合 (ROADMAP.md / LESSONS.md と対応)。修正したらここから消す。
-KNOWN_ISSUES=" rust-clippy rust-fmt front-svelte-check "
+KNOWN_ISSUES=" rust-clippy rust-fmt front-svelte-check e2e-err-empty-file-hang "
 
 record() { # name status detail
   local name=$1 status=$2 detail=${3:-}
@@ -124,17 +124,26 @@ GPKG_PY="
 import sqlite3,sys
 c=sqlite3.connect(sys.argv[1]); r=dict((t,c.execute(f'select count(*) from \"{t}\"').fetchone()[0]) for (t,) in c.execute('select table_name from gpkg_contents'))
 assert r.get('bldg:Building',0)>0, r; print(f'bldg:Building={r[\"bldg:Building\"]} rows, {len(r)} tables')"
+# 入力は競合が起きやすい複数ファイル (川崎 urf 9件) を8並列で80回。
+# 建物1ファイルでは不十分な修正でも 50回中0回しか再現しなかった (QA 2026-12-03)。
+GPKG_MULTI="$ROOT/nusamai-plateau/tests/data/kawasaki-shi/udx/urf/*.gml"
+gpkg_one() { # dir
+  local d=$1
+  mkdir -p "$d/copy"
+  "$BIN" "$GPKG_MULTI" --sink gpkg --output "$d/r.gpkg" >/dev/null 2>&1 || { echo bad; return; }
+  if [[ -e "$d/r.gpkg-wal" || -e "$d/r.gpkg-shm" ]]; then echo bad; return; fi
+  cp "$d/r.gpkg" "$d/copy/"   # 利用者と同じく .gpkg だけをコピーして開く
+  python3 -I -c "
+import sqlite3,sys
+c=sqlite3.connect(sys.argv[1]); n=sum(c.execute(f'select count(*) from \"{t}\"').fetchone()[0] for (t,) in c.execute('select table_name from gpkg_contents'))
+assert n>0" "$d/copy/r.gpkg" >/dev/null 2>&1 && echo ok || echo bad
+}
+export -f gpkg_one; export BIN GPKG_MULTI
 gpkg_standalone() {
-  local d="$OUT/gpkg-repeat" bad=0
-  for i in 1 2 3 4 5; do
-    rm -rf "$d"; mkdir -p "$d/copy"
-    "$BIN" "$IN" --sink gpkg --output "$d/r.gpkg" >/dev/null 2>&1 || { bad=$((bad+1)); continue; }
-    if [[ -e "$d/r.gpkg-wal" || -e "$d/r.gpkg-shm" ]]; then bad=$((bad+1)); continue; fi
-    # 利用者と同じく .gpkg だけをコピーして開き、地物数まで確認する
-    cp "$d/r.gpkg" "$d/copy/"
-    python3 -I -c "$GPKG_PY" "$d/copy/r.gpkg" >/dev/null 2>&1 || bad=$((bad+1))
-  done
-  echo "bad runs (-wal/-shm left or standalone copy unreadable): $bad/5"; [[ $bad -eq 0 ]]
+  local base="$OUT/gpkg-repeat"; rm -rf "$base"
+  local bad
+  bad=$(seq 1 80 | xargs -P 8 -I{} bash -c 'gpkg_one "$0/{}"' "$base" | grep -c bad)
+  echo "bad runs (-wal/-shm left or standalone copy unreadable): $bad/80 (8 parallel)"; [[ $bad -eq 0 ]]
 }
 check content-gpkg-standalone gpkg_standalone
 check content-gpkg   python3 -I -c "$GPKG_PY" "$OUT/out.gpkg"
@@ -155,6 +164,12 @@ expect_fail e2e-err-bad-sink      "$IN" --sink nosuch --output "$OUT/x"
 head -c 3000 "$IN" > "$OUT/truncated.gml"
 expect_fail e2e-err-truncated-gml-exitcode "$OUT/truncated.gml" --sink geojson --output "$OUT/t"
 expect_fail e2e-err-gltf-no-epsg-exitcode  "$IN" --sink gltf --output "$OUT/g"
+: > "$OUT/empty.gml"   # 0バイト: 無限ループする既知不具合 (ROADMAP R-10)。timeout で打ち切る
+timeout -s KILL 10 "$BIN" "$OUT/empty.gml" --sink geojson --output "$OUT/e" > "$REPORT/e2e-err-empty-file-hang.log" 2>&1
+rc=$?
+if [[ $rc -eq 137 ]]; then record e2e-err-empty-file-hang FAIL "hung (killed after 10s)"
+elif [[ $rc -ne 0 ]]; then record e2e-err-empty-file-hang PASS "exit=$rc"
+else record e2e-err-empty-file-hang FAIL "exit=0 on error"; fi
 
 echo
 echo "PASS=$PASS  FAIL=$FAIL  KNOWN_FAIL=$KNOWN   (report: verify-report/summary.txt)" | tee -a "$SUMMARY"

@@ -15,6 +15,9 @@
 | R-06 | P2 | CLI と GUI でパイプライン組み立て処理が重複（`nusamai/src/main.rs` 412行 / `app/src-tauri/src/main.rs` 1394行）。R-02 のように片方だけ正しい状態が生まれる構造 | コード比較 | 要（設計変更） |
 | R-07 | P2 | glTF/OBJ は平面直角座標系（EPSG:6669-6687等）必須だが、CLI のデフォルト EPSG は 4979 のため、指定なしでは必ず失敗する。デフォルトの自動選択 or `--help` での明示が望ましい | `e2e-err-gltf-no-epsg-exitcode` のログ | 要（UX変更） |
 | R-08 | P1 | GUI（Tauri）の自動テストがない。現状 vitest 20件（メッシュコード等の純粋関数のみ） | — | 不要（テスト追加） |
+| R-10 | **P1** | **0バイトの .gml で無限ループ**（CPU 99%、Ctrl-C でも止まらず kill -9 が必要）。パーサ側の既存不具合と推定（今回の変更範囲外）。GUI でも同じ入力で固まる可能性 | QA 2026-12-03、`e2e-err-empty-file-hang` | 要（挙動変更） |
+| R-11 | P3 | 存在しない明示パスを正常ファイルと一緒に渡すと WARN を出して続行し rc=0。glob と同じ扱い。仕様として妥当か要判断 | QA 2026-12-03 | 要（仕様判断） |
+| R-12 | P2 | `--rules nusamai/tests/rules.json` の rename が出力（GeoJSON / GPKG 列名）に反映されていないように見える。要調査 | QA 2026-12-03 | 不要（調査） |
 | R-09 | P2 | ソース内 `unwrap()` 約360箇所、TODO/FIXME 約130箇所。CLI `--schema` 書き込みも `unwrap()`（`main.rs:371`） | grep | 不要（調査） |
 
 ## 実装計画（推奨順）
