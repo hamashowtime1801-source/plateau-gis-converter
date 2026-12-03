@@ -28,7 +28,7 @@ MODE="${1:-full}"
 PASS=0; FAIL=0; KNOWN=0
 
 # 既知の不具合 (ROADMAP.md / LESSONS.md と対応)。修正したらここから消す。
-KNOWN_ISSUES=" rust-clippy rust-fmt front-svelte-check e2e-err-empty-file-hang "
+KNOWN_ISSUES=" rust-clippy rust-fmt front-svelte-check "
 
 record() { # name status detail
   local name=$1 status=$2 detail=${3:-}
