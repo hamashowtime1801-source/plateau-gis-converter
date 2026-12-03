@@ -40,6 +40,7 @@ GeoPackage は変換直後に本体が 4KB しかなく、データが `-wal` �
 - これにより「新しく壊したもの」だけが `FAIL` になる
 - 既知不具合が直ると `UNEXPECTED_PASS`（=FAIL扱い）になるので、`KNOWN_ISSUES` から外して ROADMAP を更新する
 - `KNOWN_ISSUES` への**追加**は、新規発見の既存不具合に限る。自分が壊したものを登録して黙らせてはならない
+- clippy / rustfmt はファイル単位のベースライン（`verify.sh` 内の一覧）と比較し、一覧外の違反は `*-new` として FAIL（LESSONS L-006）
 
 ## 検証スクリプト自体の検証
 

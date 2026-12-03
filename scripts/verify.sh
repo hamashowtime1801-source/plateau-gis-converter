@@ -50,8 +50,25 @@ run_step() { # name command...
 if [[ $MODE == full ]]; then
   echo "== [1/3] Rust tests (Tauri app crate excluded: needs GUI libs)"
   run_step rust-test cargo test --workspace --exclude app --no-fail-fast
-  run_step rust-clippy cargo clippy --workspace --exclude app -- -D warnings
-  run_step rust-fmt cargo fmt --all -- --check
+  # 既存の違反はファイル単位でベースライン化する。
+  # 既知リストの外のファイルで違反が出たら、既知の項目でも新規 FAIL として扱う (LESSONS L-006)。
+  cargo clippy --workspace --exclude app > "$REPORT/rust-clippy.log" 2>&1
+  lint_files() { grep -E "$2" "$1" | sed -E "$3" | grep -v '^/rustc' | sort -u; }
+  check_baseline() { # name log grep-pattern sed-expr baseline-files...
+    local name=$1 log=$2 pat=$3 sx=$4; shift 4
+    local found new
+    found=$(lint_files "$log" "$pat" "$sx")
+    new=$(comm -23 <(echo "$found" | grep -v '^$') <(printf '%s\n' "$@" | sort -u))
+    if [[ -n "$new" ]]; then record "$name-new" FAIL "new violations in: $(echo $new)"; else record "$name-new" PASS; fi
+    if [[ -n "$found" ]]; then record "$name" FAIL "$(echo "$found" | wc -l) files (baseline)"; else record "$name" PASS; fi
+  }
+  check_baseline rust-clippy "$REPORT/rust-clippy.log" '^\s+--> ' 's|.*--> ||; s|:.*||' \
+    nusamai-plateau/src/appearance.rs nusamai/src/sink/cesiumtiles/mod.rs \
+    nusamai/src/sink/mvt/mod.rs nusamai/src/sink/obj/mod.rs
+  cargo fmt --all -- --check > "$REPORT/rust-fmt.log" 2>&1
+  check_baseline rust-fmt "$REPORT/rust-fmt.log" '^Diff in ' "s|^Diff in $ROOT/||; s|:.*||" \
+    nusamai/src/sink/cesiumtiles/mod.rs nusamai/src/sink/cesiumtiles/tiling/tree.rs \
+    nusamai/src/sink/obj/mod.rs nusamai/src/source/mod.rs nusamai/src/transformer/transform/mod.rs
 
   echo "== [2/3] Frontend"
   if [[ ! -d app/node_modules ]]; then
@@ -108,13 +125,16 @@ import sqlite3,sys
 c=sqlite3.connect(sys.argv[1]); r=dict((t,c.execute(f'select count(*) from \"{t}\"').fetchone()[0]) for (t,) in c.execute('select table_name from gpkg_contents'))
 assert r.get('bldg:Building',0)>0, r; print(f'bldg:Building={r[\"bldg:Building\"]} rows, {len(r)} tables')"
 gpkg_standalone() {
-  local d="$OUT/gpkg-repeat" leftover=0
+  local d="$OUT/gpkg-repeat" bad=0
   for i in 1 2 3 4 5; do
-    rm -rf "$d"; mkdir -p "$d"
-    "$BIN" "$IN" --sink gpkg --output "$d/r.gpkg" >/dev/null 2>&1
-    [[ -e "$d/r.gpkg-wal" ]] && leftover=$((leftover+1))
+    rm -rf "$d"; mkdir -p "$d/copy"
+    "$BIN" "$IN" --sink gpkg --output "$d/r.gpkg" >/dev/null 2>&1 || { bad=$((bad+1)); continue; }
+    if [[ -e "$d/r.gpkg-wal" || -e "$d/r.gpkg-shm" ]]; then bad=$((bad+1)); continue; fi
+    # 利用者と同じく .gpkg だけをコピーして開き、地物数まで確認する
+    cp "$d/r.gpkg" "$d/copy/"
+    python3 -I -c "$GPKG_PY" "$d/copy/r.gpkg" >/dev/null 2>&1 || bad=$((bad+1))
   done
-  echo "runs leaving -wal: $leftover/5"; [[ $leftover -eq 0 ]]
+  echo "bad runs (-wal/-shm left or standalone copy unreadable): $bad/5"; [[ $bad -eq 0 ]]
 }
 check content-gpkg-standalone gpkg_standalone
 check content-gpkg   python3 -I -c "$GPKG_PY" "$OUT/out.gpkg"

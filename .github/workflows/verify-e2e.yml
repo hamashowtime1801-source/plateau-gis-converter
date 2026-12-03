@@ -8,6 +8,13 @@ on:
     branches:
       - main
       - "claude/**"
+    paths:
+      - ".github/workflows/verify-e2e.yml"
+      - "nusamai/**"
+      - "nusamai-*/**"
+      - "scripts/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
   pull_request:
     paths:
       - ".github/**"
@@ -23,16 +30,25 @@ env:
 permissions:
   contents: read
 
+# 同じブランチ/PR で新しい実行が始まったら古い実行を取り消す
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   verify-e2e:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v5
+      - name: Restore timestamps to cache workspace crates
+        uses: chetan/git-restore-mtime-action@v2
       - name: Rustup
         run: rustup toolchain install stable --profile minimal
       - name: Rust Cache
         uses: Swatinem/rust-cache@v2
+        with:
+          cache-workspace-crates: true
       - name: Run E2E verification
         run: scripts/verify.sh --quick
       - name: Upload verification report
