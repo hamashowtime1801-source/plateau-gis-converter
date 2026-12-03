@@ -67,14 +67,15 @@ fn test_run_cmd_fails_on_sink_error() {
 
 /// The GeoPackage must be self-contained when the CLI exits.
 /// If -wal/-shm files are left behind, users who copy only the .gpkg lose data.
-/// The issue was timing-dependent (19 of 20 runs before the fix), so run it several times.
+/// The issue was timing-dependent, so run it several times with multiple input files
+/// (a single small input rarely triggers the race).
 #[test]
 fn test_run_cmd_gpkg_is_self_contained() {
-    for i in 0..5 {
+    for i in 0..10 {
         let dir = tempfile::tempdir().unwrap();
         let out = dir.path().join("out.gpkg");
         let mut cmd = cargo_bin_cmd!("nusamai");
-        cmd.arg("../nusamai-plateau/tests/data/yokosuka-shi/udx/bldg/52397519_bldg_6697_op.gml")
+        cmd.arg("../nusamai-plateau/tests/data/kawasaki-shi/udx/urf/*.gml")
             .arg("--sink")
             .arg("gpkg")
             .arg("--output")
@@ -91,6 +92,6 @@ fn test_run_cmd_gpkg_is_self_contained() {
             );
         }
         let size = std::fs::metadata(&out).unwrap().len();
-        assert!(size > 100_000, "run {i}: out.gpkg is only {size} bytes");
+        assert!(size > 20_000, "run {i}: out.gpkg is only {size} bytes");
     }
 }
