@@ -28,7 +28,7 @@ MODE="${1:-full}"
 PASS=0; FAIL=0; KNOWN=0
 
 # 既知の不具合 (ROADMAP.md / LESSONS.md と対応)。修正したらここから消す。
-KNOWN_ISSUES=" rust-clippy rust-fmt front-svelte-check "
+KNOWN_ISSUES=" rust-fmt front-svelte-check "
 
 record() { # name status detail
   local name=$1 status=$2 detail=${3:-}
@@ -62,18 +62,17 @@ if [[ $MODE == full ]]; then
     if [[ -n "$new" ]]; then record "$name-new" FAIL "new violations in: $(echo $new)"; else record "$name-new" PASS; fi
     if [[ -n "$found" ]]; then record "$name" FAIL "$(echo "$found" | wc -l) files (baseline)"; else record "$name" PASS; fi
   }
-  check_baseline rust-clippy "$REPORT/rust-clippy.log" '^\s+--> ' 's|.*--> ||; s|:.*||' \
-    nusamai-plateau/src/appearance.rs nusamai/src/sink/cesiumtiles/mod.rs \
-    nusamai/src/sink/mvt/mod.rs nusamai/src/sink/obj/mod.rs
+  check_baseline rust-clippy "$REPORT/rust-clippy.log" '^\s+--> ' 's|.*--> ||; s|:.*||'
   cargo fmt --all -- --check > "$REPORT/rust-fmt.log" 2>&1
+  # どちらも上流 (MIERUNE) main 時点から存在する整形差分 (2026-12-03 同期時)
   check_baseline rust-fmt "$REPORT/rust-fmt.log" '^Diff in ' "s|^Diff in $ROOT/||; s|:.*||" \
-    nusamai/src/sink/cesiumtiles/mod.rs nusamai/src/sink/cesiumtiles/tiling/tree.rs \
-    nusamai/src/sink/obj/mod.rs nusamai/src/source/mod.rs nusamai/src/transformer/transform/mod.rs
+    nusamai-citygml/src/parser.rs nusamai-plateau/src/appearance.rs
 
   echo "== [2/3] Frontend"
   if [[ ! -d app/node_modules ]]; then
-    (cd app && npm install --no-audit --no-fund) > "$REPORT/npm-install.log" 2>&1
-    git checkout -- app/package-lock.json 2>/dev/null  # lockを勝手に書き換えない
+    # 上流 #795 で vite が 8 系になり @sveltejs/vite-plugin-svelte 5 の peer 範囲外 (ROADMAP R-14)。
+    # 解消されるまで --legacy-peer-deps でインストールする (lockfile は変更しない)
+    (cd app && npm ci --legacy-peer-deps --no-audit --no-fund) > "$REPORT/npm-ci.log" 2>&1
   fi
   run_step front-vitest bash -c "cd app && npx vitest run"
   run_step front-svelte-check bash -c "cd app && npm run check"

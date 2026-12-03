@@ -1,17 +1,17 @@
 # ROADMAP.md — 開発計画と優先順位
 
-最終更新: 2026-12-03（P0 2件・R-10 修正、R-12 調査完了）
+最終更新: 2026-12-03（上流 MIERUNE main ce7766d に同期）
 優先度: P0 = データ損失・誤った成功報告 / P1 = 開発の再現性・検証能力 / P2 = 改善 / P3 = 将来構想
 
 ## 既知の問題（調査で発見・再現確認済み）
 
 | ID | P | 内容 | 証拠 | 承認 |
 |---|---|---|---|---|
-| R-01 | ✅ 修正済 | **GeoPackage 出力が未完結のまま CLI が終了する**。20回中19回 `-wal` が残り、7回は本体 `.gpkg` が 4KB（テーブル無し）。`.gpkg` だけコピーするとデータ消失。原因: `nusamai-gpkg/src/handler.rs:34` で WAL モードにしつつ、終了時に接続プールを `close()` していない（レース） | `verify.sh` の `content-gpkg-standalone` | 要（出力が変わる） |
-| R-02 | ✅ 修正済 | **CLI が致命的エラーでも終了コード 0 を返す**。壊れた GML、glTF/OBJ で EPSG 未指定などで「失敗したのに成功扱い」。バッチ処理・CI から失敗を検知できない。原因: `nusamai/src/main.rs:402-411` がエラーをログ出力のみ。GUI 側（`app/src-tauri/src/main.rs:567-581`）は正しく扱っている | `e2e-err-truncated-gml-exitcode`, `e2e-err-gltf-no-epsg-exitcode` | 要（CLI挙動が変わる） |
-| R-03 | P1 | `app/package-lock.json` と `package.json` が不整合で `npm ci` が失敗（`picomatch@4.0.7` 欠落）。npm のバージョン差の可能性あり、要調査 | `npm ci` の EUSAGE | 不要（調査） |
-| R-04 | P1 | Rust ツールチェーン未固定（`rust-toolchain.toml` なし、CI は `stable`）。新しい rustfmt/clippy で7ファイル整形差分・clippy警告4件 | `rust-fmt`, `rust-clippy` | 要（CI変更） |
-| R-05 | P2 | `svelte-check` 型エラー2件（`app/src/lib/fetchCityGMLMetadata.ts:43-44`、catch の `e` が unknown） | `front-svelte-check` | 不要（挙動不変の修正） |
+| R-01 | ✅ 上流で修正済（#790/#819、同期で上流版を採用） | **GeoPackage 出力が未完結のまま CLI が終了する**。20回中19回 `-wal` が残り、7回は本体 `.gpkg` が 4KB（テーブル無し）。`.gpkg` だけコピーするとデータ消失。原因: `nusamai-gpkg/src/handler.rs:34` で WAL モードにしつつ、終了時に接続プールを `close()` していない（レース） | `verify.sh` の `content-gpkg-standalone` | 要（出力が変わる） |
+| R-02 | ✅ 上流で修正済（#815、同期で上流版を採用） | **CLI が致命的エラーでも終了コード 0 を返す**。壊れた GML、glTF/OBJ で EPSG 未指定などで「失敗したのに成功扱い」。バッチ処理・CI から失敗を検知できない。原因: `nusamai/src/main.rs:402-411` がエラーをログ出力のみ。GUI 側（`app/src-tauri/src/main.rs:567-581`）は正しく扱っている | `e2e-err-truncated-gml-exitcode`, `e2e-err-gltf-no-epsg-exitcode` | 要（CLI挙動が変わる） |
+| R-03 | ✅ 上流で解消（lockfile 整合。ただし R-14 のため `--legacy-peer-deps` が必要） | `app/package-lock.json` と `package.json` が不整合で `npm ci` が失敗（`picomatch@4.0.7` 欠落）。npm のバージョン差の可能性あり、要調査 | `npm ci` の EUSAGE | 不要（調査） |
+| R-04 | 一部解消（clippy 警告0件: 上流 #822。toolchain 未固定と fmt 差分2ファイルは残存） | Rust ツールチェーン未固定（`rust-toolchain.toml` なし、CI は `stable`）。新しい rustfmt/clippy で7ファイル整形差分・clippy警告4件 | `rust-fmt`, `rust-clippy` | 要（CI変更） |
+| R-05 | ✅ 上流で解消（現在の svelte-check エラー2件は R-14 由来の `vite.config.ts`） | `svelte-check` 型エラー2件（`app/src/lib/fetchCityGMLMetadata.ts:43-44`、catch の `e` が unknown） | `front-svelte-check` | 不要（挙動不変の修正） |
 | R-06 | P2 | CLI と GUI でパイプライン組み立て処理が重複（`nusamai/src/main.rs` 412行 / `app/src-tauri/src/main.rs` 1394行）。R-02 のように片方だけ正しい状態が生まれる構造 | コード比較 | 要（設計変更） |
 | R-07 | P2 | glTF/OBJ は平面直角座標系（EPSG:6669-6687等）必須だが、CLI のデフォルト EPSG は 4979 のため、指定なしでは必ず失敗する。デフォルトの自動選択 or `--help` での明示が望ましい | `e2e-err-gltf-no-epsg-exitcode` のログ | 要（UX変更） |
 | R-08 | P1 | GUI（Tauri）の自動テストがない。現状 vitest 20件（メッシュコード等の純粋関数のみ） | — | 不要（テスト追加） |
@@ -19,6 +19,7 @@
 | R-11 | P3 | 存在しない明示パスを正常ファイルと一緒に渡すと WARN を出して続行し rc=0。glob と同じ扱い。仕様として妥当か要判断 | QA 2026-12-03 | 要（仕様判断） |
 | R-12 | ✅ 調査完了 | rename 機能は仕様どおり動作。サンプル `nusamai/tests/rules.json` のキーに名前空間が無く（`name` → 正しくは `gml:name` / `*:name`、マニュアル `docs/manual/use_gui.md:354-421`）何にも一致していなかった。サンプルを修正し、rename が効くことを検証するテストを追加。**残課題 R-13** | 調査担当 2026-12-03 | 不要（テスト資材） |
 | R-13 | P2 | どの属性にも一致しない rename ルールがあっても警告なしで成功する（書式の間違いに気付けない）。名前空間なしキーへの警告、または `*:` として扱う案 | R-12 調査 | 要（挙動変更） |
+| R-14 | **P1** | **上流でフロントエンドの依存関係がインストールできない**。上流 #795（Dependabot、説明は postcss 等の更新）が vite を 6→8 にメジャー更新し、`@sveltejs/vite-plugin-svelte@5.1.0`（vite ^6 まで）と peer 競合。`npm ci`/`npm install` が ERESOLVE で失敗。`--legacy-peer-deps` なら vitest・eslint・build は成功、svelte-check は `vite.config.ts` で型エラー2件。上流 CI はフロントを検証していないため未検知の可能性 | 2026-12-03 同期時 | 要（上流へ報告 or 依存更新） |
 | R-09 | P2 | ソース内 `unwrap()` 約360箇所、TODO/FIXME 約130箇所。CLI `--schema` 書き込みも `unwrap()`（`main.rs:371`） | grep | 不要（調査） |
 
 ## 実装計画（推奨順）
@@ -35,10 +36,10 @@
 - [x] R-10 と rules.json を上流ベースのブランチ `claude/upstream-fix-empty-input` で修正・検証（上流 ce7766d 上で 218テスト合格、修正なしで新規テストが FAIL することを確認）
 - [ ] ユーザーが GitHub 上で上流へ PR を作成（このセッションからは作成不可）
 
-### フェーズ2.5: フォークを上流に追従させる（**最優先・承認要**）
-- [ ] フォークは上流から39コミット遅れ（2026-12-03 時点）。R-01/R-02 は上流で修正済みで、本フォークの修正と衝突する。
+### フェーズ2.5: フォークを上流に追従させる ✅（2026-12-03 承認・完了）
+- [x] フォークは上流から39コミット遅れ（2026-12-03 時点）。R-01/R-02 は上流で修正済みで、本フォークの修正と衝突する。
   上流 main を取り込み、本フォーク独自の変更（AIチーム基盤・verify.sh・R-10）だけを残す。
-  R-04（clippy 警告）も上流 #822 で解消済みの可能性が高い
+  → 開発ブランチに上流 main をマージ。衝突3ファイル（R-01/R-02）は上流版を採用。フォーク独自の回帰テストが上流実装でも全件合格（221 tests、verify PASS=30）。フォークの main を上流 main へ fast-forward
 
 ### フェーズ3: 再現性と開発基盤
 - [ ] R-03 lockfile 再生成（npm バージョンを `engines`/`.nvmrc` で固定）
