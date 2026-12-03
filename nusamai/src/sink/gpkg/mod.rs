@@ -255,7 +255,10 @@ impl GpkgSink {
             .map_err(|e| PipelineError::Other(e.to_string()))?;
 
         // Make sure the database file is complete on its own (no leftover -wal/-shm)
-        handler.close().await;
+        handler
+            .close()
+            .await
+            .map_err(|e| PipelineError::Other(e.to_string()))?;
 
         match producers.await.unwrap() {
             Ok(_) | Err(PipelineError::Canceled) => Ok(()),
