@@ -11,8 +11,8 @@ use nusamai::{
     pipeline::Canceller,
     sink::{DataRequirements, DataSink, DataSinkProvider},
     source::{
-        citygml::CityGmlSourceProvider, geojson::GeoJsonSourceProvider, DataSource,
-        DataSourceProvider,
+        citygml::CityGmlSourceProvider, collect_input_schema, geojson::GeoJsonSourceProvider,
+        DataSource, DataSourceProvider,
     },
     transformer::{
         self, MappingRules, MultiThreadTransformer, NusamaiTransformBuilder, ParameterType,
@@ -20,8 +20,6 @@ use nusamai::{
     },
     BUILTIN_SINKS,
 };
-use nusamai_citygml::CityGmlElement;
-use nusamai_plateau::models::TopLevelCityObject;
 
 #[derive(clap::Parser)]
 #[command(author, version, about, long_about = None)]
@@ -38,9 +36,9 @@ struct Args {
     #[arg(long, value_parser = parse_non_empty)]
     output: String,
 
-    /// Specify the output EPSG code (default: WGS84 3D)
-    #[arg(long, default_value_t = 4979)]
-    epsg: u16,
+    /// Specify the output EPSG code
+    #[arg(long)]
+    epsg: Option<u16>,
 
     /// Specify the mapping rules JSON file
     #[arg(long)]
@@ -238,10 +236,21 @@ fn main() -> ExitCode {
     };
 
     let mut requirements = sink.make_requirements(updated_transformer_registry);
-    requirements.set_output_epsg(match args.sink.0.as_ref() {
-        "kml" => 6697, // temporary hack for KML output
+    let requested_epsg = match args.sink.0.as_ref() {
+        "kml" => Some(6697), // temporary hack for KML output
         _ => args.epsg,
-    });
+    };
+    let output_epsg = match sink_provider
+        .sink_input_crs_requirement()
+        .resolve(requirements.output_epsg, requested_epsg)
+    {
+        Ok(epsg) => epsg,
+        Err(error) => {
+            log::error!("Invalid --epsg for {}: {error}", args.sink.0);
+            return ExitCode::FAILURE;
+        }
+    };
+    requirements.set_output_epsg(output_epsg);
 
     let mapping_rules = match &args.rules {
         Some(rules_path) => {
@@ -258,7 +267,7 @@ fn main() -> ExitCode {
         None => None,
     };
 
-    let source = {
+    let (source, input_schema) = {
         // glob input file patterns
         let mut filenames = vec![];
         for file_pattern in &args.file_patterns {
@@ -327,36 +336,65 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
 
+        let input_schema = match collect_input_schema(source_provider.as_ref(), &source_params) {
+            Ok(schema) => schema,
+            Err(err) => {
+                log::error!("Error collecting source schema: {err:?}");
+                return ExitCode::FAILURE;
+            }
+        };
+
         // create source
         let mut source = source_provider.create(&source_params);
         source.set_appearance_parsing(requirements.use_appearance);
-        source
+        (source, input_schema)
     };
 
-    let succeeded = run(
+    let result = run(
         &args,
         source,
+        input_schema,
         requirements,
         mapping_rules,
         sink,
         &mut canceller,
     );
 
-    if succeeded {
+    if result.is_ok() {
         ExitCode::SUCCESS
     } else {
         ExitCode::FAILURE
     }
 }
 
+fn record_first_pipeline_error(
+    first_reported_pipeline_error: &mut Option<String>,
+    reported_error: impl std::fmt::Display,
+) {
+    if first_reported_pipeline_error.is_none() {
+        *first_reported_pipeline_error = Some(reported_error.to_string());
+    }
+}
+
+fn determine_pipeline_run_result(
+    first_reported_pipeline_error: Option<String>,
+    pipeline_worker_join_result: Result<(), String>,
+) -> Result<(), String> {
+    match pipeline_worker_join_result {
+        Err(panic_message) => Err(format!("Pipeline thread panicked: {panic_message}")),
+        Ok(()) => first_reported_pipeline_error.map_or(Ok(()), Err),
+    }
+}
+
 fn run(
     args: &Args,
     source: Box<dyn DataSource>,
+    mut schema: nusamai_citygml::schema::Schema,
     requirements: DataRequirements,
     mapping_rules: Option<MappingRules>,
     sink: Box<dyn DataSink>,
     canceller: &mut Arc<Mutex<Canceller>>,
-) -> bool {
+) -> Result<(), String> {
     let total_time = std::time::Instant::now();
 
     // Prepare the transformer for the pipeline and transform the schema
@@ -367,8 +405,6 @@ fn run(
             request
         };
         let transform_builder = NusamaiTransformBuilder::new(request);
-        let mut schema = nusamai_citygml::schema::Schema::default();
-        TopLevelCityObject::collect_schema(&mut schema);
         transform_builder.transform_schema(&mut schema);
 
         if let Some(schema_path) = &args.schema {
@@ -386,42 +422,37 @@ fn run(
         nusamai::pipeline::run(source, transformer, sink, schema.into());
     *canceller.lock().unwrap() = inner_canceller;
 
-    // log watcher: returns true if any error was reported by the pipeline
-    let had_error = std::thread::scope(|scope| {
+    let first_reported_pipeline_error = std::thread::scope(|scope| {
+        // log watcher
         scope
             .spawn(move || {
-                let mut had_error = false;
+                let mut first_reported_pipeline_error = None;
                 for msg in watcher {
                     let msg_source = format!("{:?}", msg.source_component);
-                    match msg.error {
-                        Some(error) => {
-                            had_error = true;
-                            log::log!(msg.level, "[{msg_source}]: {}: {error:?}", msg.message);
-                        }
-                        None => {
-                            log::log!(msg.level, "[{msg_source}]: {}", msg.message);
-                        }
+                    if let Some(error) = &msg.error {
+                        log::log!(msg.level, "[{msg_source}]: {}: {error:?}", msg.message);
+                        record_first_pipeline_error(&mut first_reported_pipeline_error, error);
+                    } else {
+                        log::log!(msg.level, "[{msg_source}]: {}", msg.message);
                     }
                 }
-                had_error
+                first_reported_pipeline_error
             })
             .join()
-            .unwrap_or(true)
+            .expect("Pipeline watcher thread panicked")
     });
 
-    let mut succeeded = !had_error;
-
     // wait for the pipeline to finish
-    if let Err(msg) = handle.join() {
+    let pipeline_worker_join_result = handle.join();
+    if let Err(msg) = &pipeline_worker_join_result {
         log::error!("Pipeline thread panicked: {msg:?}");
-        succeeded = false;
     }
 
     if canceller.lock().unwrap().is_canceled() {
         log::info!("Pipeline canceled");
-        succeeded = false;
     }
 
     log::info!("Total processing time: {:?}", total_time.elapsed());
-    succeeded
+
+    determine_pipeline_run_result(first_reported_pipeline_error, pipeline_worker_join_result)
 }

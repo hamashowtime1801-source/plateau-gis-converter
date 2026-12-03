@@ -1,8 +1,8 @@
 [package]
 name = "nusamai-shapefile"
-version = "0.1.0"
+version.workspace = true
 edition = "2021"
 
 [dependencies]
 flatgeom = "0.0"
-shapefile = "0.7.0"
+shapefile = { version = "0.9.0", features = ["encoding_rs"] }

@@ -2,23 +2,25 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use log::LevelFilter;
-use nusamai::parameters::Parameters;
+use nusamai::parameters::{ParameterType, Parameters};
 use nusamai::{
     pipeline::{Canceller, feedback},
     sink::{
         DataSinkProvider, cesiumtiles::CesiumTilesSinkProvider, czml::CzmlSinkProvider,
         geojson::GeoJsonSinkProvider, gltf::GltfSinkProvider, gpkg::GpkgSinkProvider,
-        kml::KmlSinkProvider, minecraft::MinecraftSinkProvider, mvt::MvtSinkProvider,
-        obj::ObjSinkProvider, pmtiles::PmTilesSinkProvider, serde::SerdeSinkProvider,
-        shapefile::ShapefileSinkProvider,
+        kml::KmlSinkProvider, minecraft::MinecraftSinkProvider, mlt::MltSinkProvider,
+        mvt::MvtSinkProvider, obj::ObjSinkProvider, pmtiles::PmTilesSinkProvider,
+        serde::SerdeSinkProvider, shapefile::ShapefileSinkProvider,
     },
-    source::{DataSourceProvider, citygml::CityGmlSourceProvider, geojson::GeoJsonSourceProvider},
+    source::{
+        DataSourceProvider, citygml::CityGmlSourceProvider, collect_input_schema,
+        geojson::GeoJsonSourceProvider,
+    },
     transformer::{
         self, MappingRules, MultiThreadTransformer, NusamaiTransformBuilder, TransformBuilder,
         TransformerSettings,
     },
 };
-use nusamai_plateau::models::TopLevelCityObject;
 use reqwest::StatusCode;
 use std::collections::{HashMap, HashSet};
 use std::fs::File;
@@ -155,6 +157,7 @@ fn select_sink_provider(filetype: &str) -> Option<Box<dyn DataSinkProvider>> {
         "serde" => Some(Box::new(SerdeSinkProvider {})),
         "geojson" => Some(Box::new(GeoJsonSinkProvider {})),
         "gpkg" => Some(Box::new(GpkgSinkProvider {})),
+        "mlt" => Some(Box::new(MltSinkProvider {})),
         "mvt" => Some(Box::new(MvtSinkProvider {})),
         "pmtiles" => Some(Box::new(PmTilesSinkProvider {})),
         "shapefile" => Some(Box::new(ShapefileSinkProvider {})),
@@ -166,6 +169,27 @@ fn select_sink_provider(filetype: &str) -> Option<Box<dyn DataSinkProvider>> {
         "obj" => Some(Box::new(ObjSinkProvider {})),
         _ => None,
     }
+}
+
+fn validate_zoom_range_parameters(params: &Parameters) -> Result<(), Error> {
+    let integer_value = |key| {
+        params.get(key).and_then(|entry| match &entry.parameter {
+            ParameterType::Integer(parameter) => parameter.value,
+            _ => None,
+        })
+    };
+
+    let (Some(min_z), Some(max_z)) = (integer_value("min_z"), integer_value("max_z")) else {
+        return Ok(());
+    };
+
+    if min_z > max_z {
+        return Err(Error::InvalidSetting(format!(
+            "Minimum zoom level (min_z: {min_z}) must be less than or equal to maximum zoom level (max_z: {max_z})"
+        )));
+    }
+
+    Ok(())
 }
 
 #[derive(Debug, serde::Deserialize)]
@@ -351,7 +375,7 @@ fn run_conversion(
     input_paths: Vec<String>,
     output_path: String,
     filetype: String,
-    epsg: u16,
+    epsg: Option<u16>,
     rules_path: String,
     transformer_settings: TransformerSettings,
     sink_parameters: Parameters,
@@ -399,31 +423,38 @@ fn run_conversion(
 
     log::info!("Running pipeline with input: {input_paths:?}");
 
-    let mut sink = {
-        let sink_provider = select_sink_provider(&filetype).ok_or_else(|| {
-            let msg = format!("Invalid sink type: {filetype}");
+    let sink_provider = select_sink_provider(&filetype).ok_or_else(|| {
+        let msg = format!("Invalid sink type: {filetype}");
+        log::error!("{msg}");
+        Error::InvalidSetting(msg)
+    })?;
+
+    let mut sink_params = sink_parameters;
+    if let Err(err) = sink_params.update_values_with_str(&sinkopt) {
+        let msg = format!("Error parsing sink options: {err:?}");
+        log::error!("{msg}");
+        return Err(Error::InvalidSetting(msg));
+    };
+    if let Err(err) = sink_params.validate() {
+        let msg = format!("Error validating sink parameters: {err:?}");
+        log::error!("{msg}");
+        return Err(Error::InvalidSetting(msg));
+    }
+    validate_zoom_range_parameters(&sink_params)?;
+    let mut sink = sink_provider.create(&sink_params);
+
+    let mut requirements = sink.make_requirements(transformer_settings);
+    let output_epsg = sink_provider
+        .sink_input_crs_requirement()
+        .resolve(requirements.output_epsg, epsg)
+        .map_err(|error| {
+            let msg = format!("Invalid CRS setting for {filetype}: {error}");
             log::error!("{msg}");
             Error::InvalidSetting(msg)
         })?;
+    requirements.set_output_epsg(output_epsg);
 
-        let mut sink_params = sink_parameters;
-        if let Err(err) = sink_params.update_values_with_str(&sinkopt) {
-            let msg = format!("Error parsing sink options: {err:?}");
-            log::error!("{msg}");
-            return Err(Error::InvalidSetting(msg));
-        };
-        if let Err(err) = sink_params.validate() {
-            let msg = format!("Error validating sink parameters: {err:?}");
-            log::error!("{msg}");
-            return Err(Error::InvalidSetting(msg));
-        }
-        sink_provider.create(&sink_params)
-    };
-
-    let mut requirements = sink.make_requirements(transformer_settings);
-    requirements.set_output_epsg(epsg);
-
-    let source = {
+    let (source, input_schema) = {
         // ファイルを拡張子で分類
         let mut gml_files = Vec::new();
         let mut geojson_files = Vec::new();
@@ -502,14 +533,19 @@ fn run_conversion(
             log::error!("{msg}");
             return Err(Error::InvalidSetting(msg));
         }
+
+        let input_schema =
+            collect_input_schema(source_provider.as_ref(), &source_params).map_err(|err| {
+                let msg = format!("Error collecting source schema: {err}");
+                log::error!("{msg}");
+                Error::ConversionFailed(msg)
+            })?;
         let mut source = source_provider.create(&source_params);
         source.set_appearance_parsing(requirements.use_appearance);
-        source
+        (source, input_schema)
     };
 
     let (transformer, schema) = {
-        use nusamai_citygml::CityGmlElement;
-
         let mapping_rules = if rules_path.is_empty() {
             None
         } else {
@@ -533,8 +569,7 @@ fn run_conversion(
             request
         };
         let transform_builder = NusamaiTransformBuilder::new(request);
-        let mut schema = nusamai_citygml::schema::Schema::default();
-        TopLevelCityObject::collect_schema(&mut schema);
+        let mut schema = input_schema;
         transform_builder.transform_schema(&mut schema);
         let transformer = Box::new(MultiThreadTransformer::new(transform_builder));
         (transformer, schema)
@@ -1061,7 +1096,7 @@ async fn pack_and_run_conversion(
     zip_output_path: Option<String>,
     output_path: String,
     filetype: String,
-    epsg: u16,
+    epsg: Option<u16>,
     rules_path: String,
     transformer_settings: TransformerSettings,
     sink_parameters: Parameters,

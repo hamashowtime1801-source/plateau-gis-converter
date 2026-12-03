@@ -90,11 +90,9 @@ impl AppearanceStore {
                     let tex_idx = self.textures.len() as u32;
                     for tex_assoc in texture.target.drain(..) {
                         if let TextureAssociation::TexCoordList(tcl) = tex_assoc {
-                            for (ring, coords) in
-                                tcl.rings.into_iter().zip(tcl.coords_list.into_iter())
-                            {
+                            for (ring, coords) in tcl.rings.into_iter().zip(tcl.coords_list) {
                                 let coords = coords
-                                    .chunks_exact(2)
+                                    .as_chunks::<2>().0.iter()
                                     .map(|v| [v[0], v[1]])
                                     .collect::<Vec<_>>();
                                 let ls = LineString2::from_raw(coords.into());

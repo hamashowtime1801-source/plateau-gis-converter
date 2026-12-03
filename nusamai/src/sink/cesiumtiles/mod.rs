@@ -15,7 +15,7 @@ use std::{
     sync::{mpsc, Arc, Mutex},
 };
 
-use crate::sink::{mvt::tileid::TileIdMethod, texture_path::texture_path_from_url};
+use crate::sink::{texture_path::texture_path_from_url, vector_tile::tile_id::TileIdMethod};
 use atlas_packer::{
     export::{AtlasExporter as _, WebpAtlasExporter},
     pack::AtlasPacker,
@@ -392,10 +392,10 @@ fn tile_writing_stage(
                 };
 
                 let geom_error = tiling::geometric_error(tile_zoom, tile_y);
-                feedback.info(format!(
+                log::debug!(
                     "tile: z={tile_zoom}, x={tile_x}, y={tile_y} (lng: [{min_lng} => {max_lng}], \
                      lat: [{min_lat} => {max_lat}] geometricError: {geom_error}"
-                ));
+                );
                 let content_path = {
                     let normalized_typename = typename.replace(':', "_");
                     format!("{tile_zoom}/{tile_x}/{tile_y}_{normalized_typename}.glb")
@@ -526,11 +526,10 @@ fn tile_writing_stage(
                             .map(|(_, _, _, u, v)| (*u, *v))
                             .collect::<Vec<(f64, f64)>>();
 
-                        let texture_uri =
-                            match texture_path_from_url(&base_texture.uri, feedback) {
-                                Some(path) => path,
-                                None => continue,
-                            };
+                        let texture_uri = match texture_path_from_url(&base_texture.uri, feedback) {
+                            Some(path) => path,
+                            None => continue,
+                        };
                         let texture_size = texture_size_cache.get_or_insert(&texture_uri);
 
                         let downsample_scale = if limit_texture_resolution.unwrap_or(false) {
@@ -543,7 +542,7 @@ fn tile_writing_stage(
                         };
 
                         let geom_error = tiling::geometric_error(tile_zoom, tile_y);
-                        let factor = apply_downsample_factor(geom_error, downsample_scale as f32);
+                        let factor = apply_downsample_factor(geom_error, downsample_scale);
                         let downsample_factor = DownsampleFactor::new(&factor);
                         let cropped_texture = PolygonMappedTexture::new(
                             &texture_uri,

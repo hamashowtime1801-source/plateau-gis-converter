@@ -1,7 +1,7 @@
 # PLATEAU GIS Converter
 
-[![Test Libraries](https://github.com/MIERUNE/plateau-gis-converter/actions/workflows/test_libs.yml/badge.svg)](https://github.com/MIERUNE/nusamai/actions/workflows/test_libs.yml)
-[![Test GUI App](https://github.com/MIERUNE/plateau-gis-converter/actions/workflows/test_app.yml/badge.svg)](https://github.com/MIERUNE/nusamai/actions/workflows/test_app.yml)
+[![Test Libraries](https://github.com/MIERUNE/plateau-gis-converter/actions/workflows/test.yml/badge.svg)](https://github.com/MIERUNE/plateau-gis-converter/actions/workflows/test.yml)
+[![Test GUI App](https://github.com/MIERUNE/plateau-gis-converter/actions/workflows/build.yml/badge.svg)](https://github.com/MIERUNE/plateau-gis-converter/actions/workflows/build.yml)
 [![Codecov](https://codecov.io/gh/MIERUNE/plateau-gis-converter/graph/badge.svg?token=oa62wDWoqu)](https://codecov.io/gh/MIERUNE/plateau-gis-converter)
 [![FOSSA Status](https://app.fossa.com/api/projects/git%2Bgithub.com%2FMIERUNE%2Fplateau-gis-converter.svg?type=shield)](https://app.fossa.com/projects/git%2Bgithub.com%2FMIERUNE%2Fplateau-gis-converter?ref=badge_shield)
 
@@ -140,13 +140,13 @@ xattr -d com.apple.quarantine nusamai
   - [`nusamai-czml`](./nusamai-czml/) &mdash; CZML
   - [`nusamai-shapefile`](./nusamai-shapefile/) &mdash; Shapefile
 
-### 8.1. 外部リポジトリ
+### 8.1. 当プロジェクトを基点とした外部リポジトリ
 
+- [georust/earcut](https://github.com/georust/earcut) &mdash; ポリゴン三角形化アルゴリズムのRust移植
 - [MIERUNE/flatgeom-rs](https://github.com/MIERUNE/flatgeom-rs) &mdash; シリアライズ/デシリアライズの効率を優先したジオメトリ型
 - [MIERUNE/atlas-packer](https://github.com/MIERUNE/atlas-packer) &mdash; テクスチャアトラスの作成
 - [MIERUNE/dda-vozelize-rs](https://github.com/MIERUNE/dda-voxelize-rs) &mdash; 3Dメッシュサーフェスの高速なボクセル化
 - [MIERUNE/cesiumtiles-rs](https://github.com/MIERUNE/cesiumtiles-rs) &mdash; 3D TilesのJSONモデルなど
-- [ciscorn/earcut-rs](https://github.com/ciscorn/earcut-rs) &mdash; ポリゴン三角形化アルゴリズムのRust移植
 - [ciscorn/japan-geoid](https://github.com/ciscorn/japan-geoid) &mdash; 日本のジオイドモデル (JGD2011 → WGS 84 の変換)
 - [ciscorn/geocentric-rs](https://github.com/ciscorn/geocentric-rs) &mdash; 地心座標系と地理座標系の相互変換
 - [ciscorn/jprect-rs](https://github.com/ciscorn/jprect-rs) &mdash; 平面直角座標系（横メルカトル）の扱い
@@ -170,6 +170,10 @@ xattr -d com.apple.quarantine nusamai
 - [PLATEAU プロジェクト](https://www.mlit.go.jp/plateau/)
 - [3D都市モデル標準製品仕様書](https://www.mlit.go.jp/plateaudocument/)
 - [PLATEAU QGIS Plugin](https://github.com/MIERUNE/plateau-qgis-plugin)
+
+## 12. 謝辞
+
+PLATEAU GIS Converter の並列処理パイプラインおよびジオメトリのスライシング手法は、Planetiler の [ARCHITECTURE.md](https://github.com/onthegomap/planetiler/blob/main/ARCHITECTURE.md) を大いに参考にしています。
 
 ## Development (開発者向け情報)
 
@@ -254,12 +258,6 @@ dotnet tool install -g docfx
 brew install docfx
 ```
 
-### Authors（主要開発者）
+### Authors
 
-- Taku Fukada ([@ciscorn](https://github.com/ciscorn))
-- Satoru Nishio ([@nokonoko1203](https://github.com/nokonoko1203))
-- Qu Xinmiao ([@xinmiaooo](https://github.com/xinmiaooo))
-- Sorami Hisamoto ([@sorami](https://github.com/sorami))
-- Teruki Tada ([@TadaTeruki](https://github.com/TadaTeruki))
-- Satoshi Komatsu ([@satoshi7190](https://github.com/satoshi7190))
-- And [every contributors](https://github.com/MIERUNE/plateau-gis-converter/graphs/contributors)
+[all contributors!](https://github.com/MIERUNE/plateau-gis-converter/graphs/contributors)

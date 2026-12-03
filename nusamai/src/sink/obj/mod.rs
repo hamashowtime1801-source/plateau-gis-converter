@@ -591,7 +591,11 @@ impl DataSink for ObjSink {
                         let poly_texture = poly_material.base_texture.as_ref();
                         let texture_name = poly_texture
                             .and_then(|t| t.uri.to_file_path().ok())
-                            .and_then(|p| p.file_stem().and_then(|s| s.to_str()).map(|s| s.to_string()))
+                            .and_then(|p| {
+                                p.file_stem()
+                                    .and_then(|s| s.to_str())
+                                    .map(|s| s.to_string())
+                            })
                             .unwrap_or_else(|| "".to_string());
                         let poly_material_key = poly_material.base_texture.as_ref().map_or_else(
                             || {
@@ -686,7 +690,7 @@ impl DataSink for ObjSink {
                     all_materials = new_materials;
 
                     // Remap and merge primitives in all meshes
-                    for (_fid, mesh) in all_meshes.iter_mut() {
+                    for mesh in all_meshes.values_mut() {
                         let mut new_prims: HashMap<MaterialKey, Vec<u32>> = HashMap::new();
                         for (old_key, indices) in mesh.primitives.drain() {
                             let new_key = key_remap.get(&old_key).cloned().unwrap_or(old_key);
