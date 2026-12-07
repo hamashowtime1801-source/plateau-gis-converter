@@ -28,7 +28,7 @@ MODE="${1:-full}"
 PASS=0; FAIL=0; KNOWN=0
 
 # 既知の不具合 (ROADMAP.md / LESSONS.md と対応)。修正したらここから消す。
-KNOWN_ISSUES=" rust-fmt front-svelte-check "
+KNOWN_ISSUES=" rust-fmt "
 
 record() { # name status detail
   local name=$1 status=$2 detail=${3:-}
@@ -70,9 +70,7 @@ if [[ $MODE == full ]]; then
 
   echo "== [2/3] Frontend"
   if [[ ! -d app/node_modules ]]; then
-    # 上流 #795 で vite が 8 系になり @sveltejs/vite-plugin-svelte 5 の peer 範囲外 (ROADMAP R-14)。
-    # 解消されるまで --legacy-peer-deps でインストールする (lockfile は変更しない)
-    (cd app && npm ci --legacy-peer-deps --no-audit --no-fund) > "$REPORT/npm-ci.log" 2>&1
+    (cd app && npm ci --no-audit --no-fund) > "$REPORT/npm-ci.log" 2>&1
   fi
   run_step front-vitest bash -c "cd app && npx vitest run"
   run_step front-svelte-check bash -c "cd app && npm run check"

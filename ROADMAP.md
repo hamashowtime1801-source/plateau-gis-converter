@@ -19,7 +19,7 @@
 | R-11 | P3 | 存在しない明示パスを正常ファイルと一緒に渡すと WARN を出して続行し rc=0。glob と同じ扱い。仕様として妥当か要判断 | QA 2026-12-03 | 要（仕様判断） |
 | R-12 | ✅ 調査完了 | rename 機能は仕様どおり動作。サンプル `nusamai/tests/rules.json` のキーに名前空間が無く（`name` → 正しくは `gml:name` / `*:name`、マニュアル `docs/manual/use_gui.md:354-421`）何にも一致していなかった。サンプルを修正し、rename が効くことを検証するテストを追加。**残課題 R-13** | 調査担当 2026-12-03 | 不要（テスト資材） |
 | R-13 | P2 | どの属性にも一致しない rename ルールがあっても警告なしで成功する（書式の間違いに気付けない）。名前空間なしキーへの警告、または `*:` として扱う案 | R-12 調査 | 要（挙動変更） |
-| R-14 | **P1** | **上流でフロントエンドの依存関係がインストールできない**。上流 #795（Dependabot、説明は postcss 等の更新）が vite を 6→8 にメジャー更新し、`@sveltejs/vite-plugin-svelte@5.1.0`（vite ^6 まで）と peer 競合。`npm ci`/`npm install` が ERESOLVE で失敗。`--legacy-peer-deps` なら vitest・eslint・build は成功、svelte-check は `vite.config.ts` で型エラー2件。上流 CI はフロントを検証していないため未検知の可能性 | 2026-12-03 同期時 | 要（上流へ報告 or 依存更新） |
+| R-14 | ✅ フォークで修正（vite ^6 + `--prefer-dedupe`）。上流向けブランチ `claude/upstream-fix-vite6` 用意済み | **上流でフロントエンドの依存関係がインストールできない**。上流 #795（Dependabot、説明は postcss 等の更新）が vite を 6→8 にメジャー更新し、`@sveltejs/vite-plugin-svelte@5.1.0`（vite ^6 まで）と peer 競合。`npm ci`/`npm install` が ERESOLVE で失敗。`--legacy-peer-deps` なら vitest・eslint・build は成功、svelte-check は `vite.config.ts` で型エラー2件。上流 CI はフロントを検証していないため未検知の可能性 | 2026-12-03 同期時 | 要（上流へ報告 or 依存更新） |
 | R-09 | P2 | ソース内 `unwrap()` 約360箇所、TODO/FIXME 約130箇所。CLI `--schema` 書き込みも `unwrap()`（`main.rs:371`） | grep | 不要（調査） |
 
 ## 実装計画（推奨順）
