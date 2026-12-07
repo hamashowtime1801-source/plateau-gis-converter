@@ -27,6 +27,8 @@ pub struct EditFieldNamesTransform {
     exact_rename_map: HashMap<String, String>,
     // general suffix match dictionary - the stored keys are the string after the prefix "*:"
     general_rename_map: HashMap<String, String>,
+    // keys of the rules given by the user (used to report rules that match nothing)
+    user_rule_keys: Vec<String>,
 }
 
 impl EditFieldNamesTransform {
@@ -48,6 +50,9 @@ impl EditFieldNamesTransform {
     }
 
     pub fn extend_rename_map(&mut self, map: HashMap<String, String>) {
+        self.user_rule_keys.extend(map.keys().cloned());
+        self.user_rule_keys.sort();
+        self.user_rule_keys.dedup();
         for (before, after) in map {
             if let Some(before_stripped) = before.strip_prefix("*:") {
                 self.general_rename_map
@@ -66,6 +71,10 @@ impl Transform for EditFieldNamesTransform {
     }
 
     fn transform_schema(&self, schema: &mut Schema) {
+        for message in self.unmatched_rule_warnings(schema) {
+            log::warn!("{message}");
+        }
+
         let drain_to_new_attrs = |attrs: &mut schema::Map| {
             let mut new_attrs = IndexMap::default();
             for (key, mut value) in attrs.drain(..) {
@@ -91,6 +100,64 @@ impl Transform for EditFieldNamesTransform {
 }
 
 impl EditFieldNamesTransform {
+    /// Returns warning messages for the user's rename rules that cannot match
+    /// any attribute of the schema (e.g. a missing namespace prefix or a typo).
+    ///
+    /// A key without a namespace prefix may still match attributes that are not
+    /// described in the schema (e.g. the contents of `gen:genericAttribute`),
+    /// so such a key is reported only when it looks like a missing prefix.
+    pub fn unmatched_rule_warnings(&self, schema: &Schema) -> Vec<String> {
+        let mut names: Vec<&str> = Vec::new();
+        let mut has_additional_attributes = false;
+        for ty in schema.types.values() {
+            let (attrs, additional) = match ty {
+                TypeDef::Data(data) => (&data.attributes, data.additional_attributes),
+                TypeDef::Feature(feat) => (&feat.attributes, feat.additional_attributes),
+                TypeDef::Property(_) => continue,
+            };
+            has_additional_attributes |= additional;
+            names.extend(attrs.keys().map(String::as_str));
+        }
+        let local_name = |name: &str| name.find(':').map(|pos| name[pos + 1..].to_string());
+
+        let mut warnings = Vec::new();
+        for key in &self.user_rule_keys {
+            let matched = if let Some(stripped) = key.strip_prefix("*:") {
+                names
+                    .iter()
+                    .any(|n| local_name(n).as_deref() == Some(stripped))
+            } else {
+                names.iter().any(|n| n == key)
+            };
+            if matched {
+                continue;
+            }
+
+            if key.starts_with("*:") || key.contains(':') {
+                warnings.push(format!(
+                    "Rename rule \"{key}\" does not match any attribute and will have no effect"
+                ));
+            } else {
+                let prefixed: Vec<&str> = names
+                    .iter()
+                    .copied()
+                    .filter(|n| local_name(n).as_deref() == Some(key.as_str()))
+                    .collect();
+                if let Some(example) = prefixed.first() {
+                    warnings.push(format!(
+                        "Rename rule \"{key}\" does not match any attribute: attribute names have a namespace prefix. \
+                         Did you mean \"*:{key}\" or \"{example}\"?"
+                    ));
+                } else if !has_additional_attributes {
+                    warnings.push(format!(
+                        "Rename rule \"{key}\" does not match any attribute and will have no effect"
+                    ));
+                }
+            }
+        }
+        warnings
+    }
+
     fn rename<'a>(&'a self, name: &'a str) -> &'a str {
         // Lookup and rename: exact match
         if let Some(new_key) = self.exact_rename_map.get(name) {
@@ -140,6 +207,84 @@ impl EditFieldNamesTransform {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn schema_with(attrs: &[&str], additional_attributes: bool) -> Schema {
+        let mut schema = Schema::default();
+        let mut feature = schema::FeatureTypeDef {
+            additional_attributes,
+            ..Default::default()
+        };
+        for name in attrs {
+            feature.attributes.insert(
+                name.to_string(),
+                schema::Attribute::new(schema::TypeRef::String),
+            );
+        }
+        schema
+            .types
+            .insert("bldg:Building".into(), TypeDef::Feature(feature));
+        schema
+    }
+
+    fn rules(keys: &[&str]) -> EditFieldNamesTransform {
+        let mut transform = EditFieldNamesTransform::new();
+        transform.extend_rename_map(
+            keys.iter()
+                .map(|k| (k.to_string(), "x".to_string()))
+                .collect(),
+        );
+        transform
+    }
+
+    #[test]
+    fn test_unmatched_rule_warnings() {
+        let schema = schema_with(&["gml:name", "bldg:measuredHeight"], false);
+        let transform = rules(&[
+            "gml:name",            // exact match
+            "*:measuredHeight",    // wildcard match
+            "bldg:measuredHieght", // typo
+            "*:noSuch",            // wildcard without match
+            "name",                // missing namespace prefix
+            "other",               // bare key, no additional attributes in the schema
+        ]);
+        let warnings = transform.unmatched_rule_warnings(&schema);
+        let reported = |key: &str| {
+            warnings
+                .iter()
+                .any(|w| w.starts_with(&format!("Rename rule \"{key}\" ")))
+        };
+        assert!(!reported("gml:name"));
+        assert!(!reported("*:measuredHeight"));
+        assert!(reported("bldg:measuredHieght"));
+        assert!(reported("*:noSuch"));
+        assert!(reported("name"));
+        assert!(warnings
+            .iter()
+            .any(|w| w.contains("Did you mean \"*:name\" or \"gml:name\"?")));
+        assert!(reported("other"));
+        assert_eq!(warnings.len(), 4);
+    }
+
+    #[test]
+    fn test_unmatched_rule_warnings_with_additional_attributes() {
+        // e.g. gen:genericAttribute: its keys are not in the schema and have no prefix
+        let schema = schema_with(&["gml:name"], true);
+        let transform = rules(&["延床面積", "name"]);
+        let warnings = transform.unmatched_rule_warnings(&schema);
+        // a bare key may target a generic attribute, so it is not reported...
+        assert!(!warnings.iter().any(|w| w.contains("\"延床面積\"")));
+        // ...unless it looks like a missing namespace prefix
+        assert!(warnings.iter().any(|w| w.contains("\"name\"")));
+        assert_eq!(warnings.len(), 1);
+    }
+
+    #[test]
+    fn test_no_warnings_without_user_rules() {
+        let schema = schema_with(&["gml:name"], false);
+        let mut transform = EditFieldNamesTransform::new();
+        transform.load_default_map_for_shape(); // built-in rules are never reported
+        assert!(transform.unmatched_rule_warnings(&schema).is_empty());
+    }
 
     #[test]
     fn test_rename() {

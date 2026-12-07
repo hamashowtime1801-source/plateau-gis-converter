@@ -127,7 +127,8 @@ fn test_run_cmd_rules_rename_is_applied() {
     let dir = tempfile::tempdir().unwrap();
     let out = dir.path().join("out");
     let mut cmd = cargo_bin_cmd!("nusamai");
-    cmd.arg("../nusamai-plateau/tests/data/yokosuka-shi/udx/bldg/52397519_bldg_6697_op.gml")
+    let assert = cmd
+        .arg("../nusamai-plateau/tests/data/yokosuka-shi/udx/bldg/52397519_bldg_6697_op.gml")
         .arg("--sink")
         .arg("geojson")
         .arg("--output")
@@ -136,6 +137,11 @@ fn test_run_cmd_rules_rename_is_applied() {
         .arg("./tests/rules.json")
         .assert()
         .success();
+    let stderr = String::from_utf8_lossy(&assert.get_output().stderr).into_owned();
+    assert!(
+        !stderr.contains("does not match"),
+        "unexpected warning: {stderr}"
+    );
 
     let geojson: serde_json::Value =
         serde_json::from_slice(&std::fs::read(out.join("Building.geojson")).unwrap()).unwrap();
@@ -153,4 +159,55 @@ fn test_run_cmd_rules_rename_is_applied() {
     for original in ["name", "measuredHeight"] {
         assert!(!has_key(original), "{original} was not renamed");
     }
+}
+
+/// Rename rules that cannot match any attribute should be reported as warnings,
+/// so that users notice mistakes such as a missing namespace prefix or a typo.
+#[test]
+fn test_run_cmd_warns_unmatched_rename_rules() {
+    let dir = tempfile::tempdir().unwrap();
+    let rules = dir.path().join("rules.json");
+    std::fs::write(
+        &rules,
+        r#"{"rename": {
+            "name": "名前",
+            "bldg:measuredHieght": "高さ",
+            "*:noSuchAttribute": "x",
+            "bldg:measuredHeight": "高さ",
+            "延床面積": "floor_area"
+        }}"#,
+    )
+    .unwrap();
+
+    let mut cmd = cargo_bin_cmd!("nusamai");
+    let assert = cmd
+        .arg("../nusamai-plateau/tests/data/yokosuka-shi/udx/bldg/52397519_bldg_6697_op.gml")
+        .arg("--sink")
+        .arg("noop")
+        .arg("--output")
+        .arg(dir.path().join("out"))
+        .arg("--rules")
+        .arg(&rules)
+        .assert()
+        .success(); // warnings only; the conversion still succeeds
+    let stderr = String::from_utf8_lossy(&assert.get_output().stderr).into_owned();
+
+    // missing namespace prefix, with a suggestion
+    assert!(stderr.contains(r#""name" does not match"#), "{stderr}");
+    assert!(stderr.contains(r#""*:name""#), "{stderr}");
+    // typo and unknown wildcard
+    assert!(
+        stderr.contains(r#""bldg:measuredHieght" does not match"#),
+        "{stderr}"
+    );
+    assert!(
+        stderr.contains(r#""*:noSuchAttribute" does not match"#),
+        "{stderr}"
+    );
+    // a valid rule, and a bare key that may target a generic attribute, are not reported
+    assert!(
+        !stderr.contains(r#""bldg:measuredHeight" does not match"#),
+        "{stderr}"
+    );
+    assert!(!stderr.contains(r#""延床面積" does not match"#), "{stderr}");
 }

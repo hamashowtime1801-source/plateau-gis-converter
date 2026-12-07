@@ -18,7 +18,7 @@
 | R-10 | ✅ 修正済 | **0バイトの .gml で無限ループ**（CPU 99%、Ctrl-C でも止まらず kill -9 が必要）。原因: `nusamai-citygml/src/parser.rs` の `start_root` が EOF を無視してループ。要素のないファイル（空・宣言のみ・コメントのみ）すべてが該当。EOF で `SchemaViolation("No root element found")` を返すよう修正。GUI も同じパーサを通る | QA 2026-12-03、`e2e-err-empty-file-hang` | 要（挙動変更） |
 | R-11 | P3 | 存在しない明示パスを正常ファイルと一緒に渡すと WARN を出して続行し rc=0。glob と同じ扱い。仕様として妥当か要判断 | QA 2026-12-03 | 要（仕様判断） |
 | R-12 | ✅ 調査完了 | rename 機能は仕様どおり動作。サンプル `nusamai/tests/rules.json` のキーに名前空間が無く（`name` → 正しくは `gml:name` / `*:name`、マニュアル `docs/manual/use_gui.md:354-421`）何にも一致していなかった。サンプルを修正し、rename が効くことを検証するテストを追加。**残課題 R-13** | 調査担当 2026-12-03 | 不要（テスト資材） |
-| R-13 | P2 | どの属性にも一致しない rename ルールがあっても警告なしで成功する（書式の間違いに気付けない）。名前空間なしキーへの警告、または `*:` として扱う案 | R-12 調査 | 要（挙動変更） |
+| R-13 | ✅ 修正済 | どの属性にも一致しない rename ルールに警告（`log::warn!`）を出すようにした（終了コードは変えない）。名前空間なしキーで同名の属性があれば「`*:name` または `gml:name` のつもりでは？」と提案。`gen:genericAttribute` の中身（名前空間なし・スキーマに現れない）を狙うルールは誤警告を避けるため警告しない。テスト: `attrname.rs` ユニット3件 + `run_cmd.rs` CLI 1件（実装前に FAIL を確認） | R-12 調査 | 承認済 2026-12-07 |
 | R-14 | ✅ フォークで修正（vite ^6 + `--prefer-dedupe`）。上流向けブランチ `claude/upstream-fix-vite6` 用意済み | **上流でフロントエンドの依存関係がインストールできない**。上流 #795（Dependabot、説明は postcss 等の更新）が vite を 6→8 にメジャー更新し、`@sveltejs/vite-plugin-svelte@5.1.0`（vite ^6 まで）と peer 競合。`npm ci`/`npm install` が ERESOLVE で失敗。`--legacy-peer-deps` なら vitest・eslint・build は成功、svelte-check は `vite.config.ts` で型エラー2件。上流 CI はフロントを検証していないため未検知の可能性 | 2026-12-03 同期時 | 要（上流へ報告 or 依存更新） |
 | R-09 | P2 | ソース内 `unwrap()` 約360箇所、TODO/FIXME 約130箇所。CLI `--schema` 書き込みも `unwrap()`（`main.rs:371`） | grep | 不要（調査） |
 
